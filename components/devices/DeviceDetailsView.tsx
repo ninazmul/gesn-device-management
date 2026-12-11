@@ -521,28 +521,42 @@ export function DeviceDetailsView({ device }: DeviceDetailsViewProps) {
                 </div>
               )}
 
-            {/* Router: GPS Link (Antenna & Access Point use the dedicated Location & Description section below) */}
-            {device.deviceType === "router" &&
-              device.gpsLink && (
-                <div className="p-3.5 rounded-2xl bg-violet-50 dark:bg-violet-950/30">
-                  <span className="text-xs text-violet-500 dark:text-violet-400 block">
-                    GPS Link
-                  </span>
-                  <a
-                    href={
-                      device.gpsLink.startsWith("http")
-                        ? device.gpsLink
-                        : `https://${device.gpsLink}`
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-mono text-xs font-semibold text-violet-700 dark:text-violet-300 hover:underline break-all inline-flex items-center gap-1.5 mt-1"
-                  >
-                    <span>{device.gpsLink}</span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  </a>
-                </div>
-              )}
+            {/* Router / Switch: Location / GPS Link (Antenna & Access Point use the dedicated Location & Description section below) */}
+            {["router", "switch"].includes(device.deviceType) &&
+              (() => {
+                const resolved = resolveDeviceLocation(device);
+                if (resolved.hasLocation && resolved.openUrl) {
+                  return (
+                    <div className="p-3.5 rounded-2xl bg-violet-50 dark:bg-violet-950/30 space-y-1.5">
+                      <span className="text-xs text-violet-500 dark:text-violet-400 block">
+                        Location / GPS Link
+                      </span>
+                      <a
+                        href={resolved.openUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-xs font-semibold text-violet-700 dark:text-violet-300 hover:underline break-all inline-flex items-center gap-1.5"
+                      >
+                        <span>{resolved.openUrl}</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                      </a>
+                    </div>
+                  );
+                }
+                if (device.gpsLink) {
+                  return (
+                    <div className="p-3.5 rounded-2xl bg-violet-50 dark:bg-violet-950/30">
+                      <span className="text-xs text-violet-500 dark:text-violet-400 block">
+                        Location / GPS Link
+                      </span>
+                      <span className="text-xs font-semibold text-violet-800 dark:text-violet-200 break-words mt-1 block">
+                        {device.gpsLink}
+                      </span>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
 
             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50">
               <span className="text-xs text-slate-400 block">

@@ -5,6 +5,16 @@ export function isAntennaOrAccessPoint(deviceType?: string | null): boolean {
   return normalized === "antenna" || normalized === "access-point";
 }
 
+export function isQuickAddFormDevice(deviceType?: string | null): boolean {
+  const normalized = deviceType?.toLowerCase().trim();
+  return (
+    normalized === "antenna" ||
+    normalized === "access-point" ||
+    normalized === "router" ||
+    normalized === "switch"
+  );
+}
+
 export function isValidCoordinates(lat: unknown, lng: unknown): boolean {
   return (
     typeof lat === "number" &&
@@ -343,6 +353,7 @@ export function resolveDeviceLocation(
 
 export function sanitizeLocationInput(
   input: IDeviceLocation | null | undefined,
+  options?: { allowPlainTextFallback?: boolean },
 ): {
   location: {
     googleMapsUrl: string;
@@ -357,7 +368,40 @@ export function sanitizeLocationInput(
 
   const rawUrl = input.googleMapsUrl?.trim() || "";
   const urlValidation = validateGoogleMapsUrl(rawUrl);
+  const looksLikeUrl =
+    /^https?:\/\//i.test(rawUrl) ||
+    /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/|\?|$)/i.test(rawUrl);
+
   if (!urlValidation.valid) {
+    if (options?.allowPlainTextFallback && rawUrl && !looksLikeUrl) {
+      const hasLat = input.latitude !== undefined && input.latitude !== null;
+      const hasLng = input.longitude !== undefined && input.longitude !== null;
+      if (hasLat !== hasLng) {
+        throw new Error(
+          "Both latitude and longitude must be provided together.",
+        );
+      }
+      let latitude: number | null = null;
+      let longitude: number | null = null;
+      if (hasLat && hasLng) {
+        const latNum = Number(input.latitude);
+        const lngNum = Number(input.longitude);
+        if (!isValidCoordinates(latNum, lngNum)) {
+          throw new Error(
+            "Coordinates must be valid numbers (latitude -90 to 90, longitude -180 to 180).",
+          );
+        }
+        latitude = formatCoordinate(latNum);
+        longitude = formatCoordinate(lngNum);
+      }
+      return {
+        location:
+          latitude !== null && longitude !== null
+            ? { googleMapsUrl: "", latitude, longitude }
+            : null,
+        gpsLink: rawUrl,
+      };
+    }
     throw new Error(urlValidation.error || "Invalid Google Maps URL.");
   }
 

@@ -32,6 +32,7 @@ import type {
 } from "@/types";
 import {
   isAntennaOrAccessPoint,
+  isQuickAddFormDevice,
   normalizeDescriptionText,
   sanitizeLocationInput,
   validateGoogleMapsUrl,
@@ -563,16 +564,12 @@ export async function createDevice(data: {
       throw new Error("Customer Name is required for Router");
     if (!data.customerMobile?.trim())
       throw new Error("Mobile Number is required for Router");
-    if (!data.gpsLink?.trim())
-      throw new Error("GPS Link is required for Router");
-    if (!data.description?.trim())
+    if (!normalizeDescriptionText(data.description))
       throw new Error("Description is required for Router");
   } else if (type === "switch") {
     if (!data.server)
       throw new Error("Connected Server is required for Switch");
-    if (!data.gpsLink?.trim())
-      throw new Error("GPS Link / Location is required for Switch");
-    if (!data.description?.trim())
+    if (!normalizeDescriptionText(data.description))
       throw new Error("Description is required for Switch");
   } else if (type === "antenna") {
     if (!data.server)
@@ -599,23 +596,34 @@ export async function createDevice(data: {
   let resolvedGpsLink = data.gpsLink?.trim() || "";
   let resolvedDescription = data.description?.trim() || "";
 
-  if (isAntennaOrAccessPoint(type)) {
+  if (isQuickAddFormDevice(type)) {
+    const allowPlainTextFallback = !isAntennaOrAccessPoint(type);
     resolvedDescription = normalizeDescriptionText(data.description);
     if (data.location !== undefined) {
-      const sanitized = sanitizeLocationInput(data.location);
+      const sanitized = sanitizeLocationInput(data.location, {
+        allowPlainTextFallback,
+      });
       resolvedLocation = sanitized.location;
       resolvedGpsLink = sanitized.gpsLink;
     } else if (resolvedGpsLink) {
       try {
-        const sanitized = sanitizeLocationInput({
-          googleMapsUrl: resolvedGpsLink,
-        });
+        const sanitized = sanitizeLocationInput(
+          { googleMapsUrl: resolvedGpsLink },
+          { allowPlainTextFallback },
+        );
         resolvedLocation = sanitized.location;
         resolvedGpsLink = sanitized.gpsLink;
       } catch {
         // Keep legacy plain gpsLink if provided via non-form import
       }
     }
+  }
+
+  if (type === "router" && !resolvedGpsLink && !resolvedLocation) {
+    throw new Error("GPS Link is required for Router");
+  }
+  if (type === "switch" && !resolvedGpsLink && !resolvedLocation) {
+    throw new Error("GPS Link / Location is required for Switch");
   }
 
   existingDevice.set({
@@ -638,7 +646,7 @@ export async function createDevice(data: {
     customerName: data.customerName?.trim() || "",
     customerMobile: data.customerMobile?.trim() || "",
     gpsLink: resolvedGpsLink,
-    location: isAntennaOrAccessPoint(type) ? resolvedLocation : undefined,
+    location: isQuickAddFormDevice(type) ? resolvedLocation : undefined,
     status: finalStatus,
     rejectionReason: "",
     submittedBy: {
@@ -791,7 +799,7 @@ export async function updateDevice(
     updatePayload.server = data.server || null;
   }
   if (data.description !== undefined) {
-    updatePayload.description = isAntennaOrAccessPoint(requestedType)
+    updatePayload.description = isQuickAddFormDevice(requestedType)
       ? normalizeDescriptionText(data.description)
       : data.description.trim();
   }
@@ -833,8 +841,10 @@ export async function updateDevice(
     updatePayload.customerName = data.customerName.trim();
   if (data.customerMobile !== undefined)
     updatePayload.customerMobile = data.customerMobile.trim();
-  if (isAntennaOrAccessPoint(requestedType) && data.location !== undefined) {
-    const sanitized = sanitizeLocationInput(data.location);
+  if (isQuickAddFormDevice(requestedType) && data.location !== undefined) {
+    const sanitized = sanitizeLocationInput(data.location, {
+      allowPlainTextFallback: !isAntennaOrAccessPoint(requestedType),
+    });
     updatePayload.location = sanitized.location;
     updatePayload.gpsLink = sanitized.gpsLink;
   } else if (data.gpsLink !== undefined) {

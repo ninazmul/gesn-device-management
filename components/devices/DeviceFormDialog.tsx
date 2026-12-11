@@ -27,6 +27,8 @@ import {
   ScanBarcode,
   Camera,
   Wifi,
+  Radio,
+  Router as RouterIcon,
   Fingerprint,
   MapPin,
   ChevronDown,
@@ -53,9 +55,11 @@ import { useBarcodeGun } from "@/hooks/useBarcodeGun";
 import type { ParsedBarcodeResult } from "@/lib/barcode";
 import { usePermissions } from "@/components/providers/PermissionContext";
 import { formatDisplaySL } from "@/lib/utils";
-import { LocationDescriptionEditor } from "./LocationDescriptionEditor";
+import { LocationPickerSection } from "./LocationPickerSection";
 import {
+  buildGoogleMapsUrl,
   isAntennaOrAccessPoint,
+  isQuickAddFormDevice,
   isValidCoordinates,
   resolveDeviceLocation,
   validateGoogleMapsUrl,
@@ -291,11 +295,19 @@ export function DeviceFormDialog({
       setCustomerName(deviceToEdit.customerName || "");
       setCustomerMobile(deviceToEdit.customerMobile || "");
       setGpsLink(deviceToEdit.gpsLink || "");
-      if (isAntennaOrAccessPoint(deviceToEdit.deviceType)) {
+      if (isQuickAddFormDevice(deviceToEdit.deviceType)) {
         const resolved = resolveDeviceLocation(deviceToEdit);
-        setLocationGoogleMapsUrl(resolved.googleMapsUrl);
-        setLocationLat(resolved.latitude);
-        setLocationLng(resolved.longitude);
+        if (resolved.hasLocation) {
+          setLocationGoogleMapsUrl(
+            resolved.googleMapsUrl || resolved.openUrl || "",
+          );
+          setLocationLat(resolved.latitude);
+          setLocationLng(resolved.longitude);
+        } else {
+          setLocationGoogleMapsUrl(deviceToEdit.gpsLink || "");
+          setLocationLat(null);
+          setLocationLng(null);
+        }
       } else {
         setLocationGoogleMapsUrl("");
         setLocationLat(null);
@@ -420,6 +432,20 @@ export function DeviceFormDialog({
       return;
     }
 
+    const isTargetFourType = isQuickAddFormDevice(normalizedType);
+    const isStrictMapsUrl = isAntennaOrAccessPoint(normalizedType);
+    const trimmedLocUrl = locationGoogleMapsUrl.trim();
+    const urlCheck = isTargetFourType
+      ? validateGoogleMapsUrl(locationGoogleMapsUrl)
+      : null;
+    const looksLikeUrl =
+      /^https?:\/\//i.test(trimmedLocUrl) ||
+      /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/|\?|$)/i.test(trimmedLocUrl);
+    const hasLat = locationLat !== null;
+    const hasLng = locationLng !== null;
+    const hasValidCoords =
+      hasLat && hasLng && isValidCoordinates(locationLat, locationLng);
+
     // 2. Strict required fields per device type
     if (normalizedType === "access-point") {
       if (!apNumber.trim()) {
@@ -451,12 +477,12 @@ export function DeviceFormDialog({
         toast.error("Mobile Number is required");
         return;
       }
-      if (!gpsLink.trim()) {
-        toast.error("GPS Link is required");
-        return;
-      }
       if (!description.trim()) {
         toast.error("Description is required");
+        return;
+      }
+      if (!trimmedLocUrl && !hasValidCoords) {
+        toast.error("Location is required");
         return;
       }
     } else if (normalizedType === "switch") {
@@ -464,12 +490,12 @@ export function DeviceFormDialog({
         toast.error("Please select a Connected Server");
         return;
       }
-      if (!gpsLink.trim()) {
-        toast.error("GPS Link / Location is required");
-        return;
-      }
       if (!description.trim()) {
         toast.error("Description is required");
+        return;
+      }
+      if (!trimmedLocUrl && !hasValidCoords) {
+        toast.error("Location is required");
         return;
       }
     } else if (normalizedType === "antenna") {
@@ -490,22 +516,22 @@ export function DeviceFormDialog({
       }
     }
 
-    if (isAntennaOrAccessPoint(normalizedType)) {
-      const urlCheck = validateGoogleMapsUrl(locationGoogleMapsUrl);
-      if (locationGoogleMapsUrl.trim() && !urlCheck.valid) {
+    if (isTargetFourType) {
+      if (
+        trimmedLocUrl &&
+        urlCheck &&
+        !urlCheck.valid &&
+        (isStrictMapsUrl || looksLikeUrl)
+      ) {
         toast.error(urlCheck.error || "Invalid Google Maps URL");
         return;
       }
-      const hasLat = locationLat !== null;
-      const hasLng = locationLng !== null;
       if (hasLat !== hasLng) {
-        toast.error("Please provide both Latitude and Longitude.");
+        toast.error("Location coordinates are incomplete.");
         return;
       }
-      if (hasLat && hasLng && !isValidCoordinates(locationLat, locationLng)) {
-        toast.error(
-          "Please enter valid Latitude (-90..90) and Longitude (-180..180).",
-        );
+      if (hasLat && hasLng && !hasValidCoords) {
+        toast.error("Selected location coordinates are invalid.");
         return;
       }
     }
@@ -514,18 +540,23 @@ export function DeviceFormDialog({
       setSubmitting(true);
       const combinedDescription = frequency.trim()
         ? `${description.trim()}\nFrequency: ${frequency.trim()}`
-        : isAntennaOrAccessPoint(normalizedType)
+        : isTargetFourType
           ? description
           : description.trim();
 
-      const isTargetType = isAntennaOrAccessPoint(normalizedType);
-      const urlCheck = isTargetType
-        ? validateGoogleMapsUrl(locationGoogleMapsUrl)
-        : null;
-      const hasTargetLocation =
-        isTargetType &&
-        (Boolean(urlCheck?.normalizedUrl) ||
-          (locationLat !== null && locationLng !== null));
+      const validNormalizedUrl = urlCheck?.valid ? urlCheck.normalizedUrl : "";
+      const legacyPlainTextLocation =
+        isTargetFourType && !isStrictMapsUrl && trimmedLocUrl && !looksLikeUrl
+          ? trimmedLocUrl
+          : "";
+      const hasStructuredLocation =
+        isTargetFourType && (Boolean(validNormalizedUrl) || hasValidCoords);
+      const resolvedGpsLink = isTargetFourType
+        ? validNormalizedUrl ||
+          (hasValidCoords && locationLat !== null && locationLng !== null
+            ? buildGoogleMapsUrl(locationLat, locationLng)
+            : legacyPlainTextLocation)
+        : gpsLink.trim() || undefined;
 
       const payload = {
         deviceType: normalizedType,
@@ -542,15 +573,11 @@ export function DeviceFormDialog({
         customerMobile: ["access-point", "router"].includes(normalizedType)
           ? customerMobile.trim()
           : undefined,
-        gpsLink: isTargetType
-          ? hasTargetLocation
-            ? urlCheck?.normalizedUrl || ""
-            : ""
-          : gpsLink.trim() || undefined,
-        location: isTargetType
-          ? hasTargetLocation
+        gpsLink: resolvedGpsLink,
+        location: isTargetFourType
+          ? hasStructuredLocation
             ? {
-                googleMapsUrl: urlCheck?.normalizedUrl || "",
+                googleMapsUrl: validNormalizedUrl,
                 latitude: locationLat,
                 longitude: locationLng,
               }
@@ -607,8 +634,120 @@ export function DeviceFormDialog({
     return found ? found.name : slug;
   };
 
+  const getHeaderIcon = (slug: string) => {
+    switch (slug?.toLowerCase()) {
+      case "antenna":
+        return Radio;
+      case "access-point":
+        return Wifi;
+      case "router":
+        return RouterIcon;
+      case "switch":
+        return Network;
+      default:
+        return Plus;
+    }
+  };
+  const HeaderIcon = getHeaderIcon(deviceType);
+  const isQuickAddFour = isQuickAddFormDevice(deviceType);
+
   const selectedSwitchData = availableSwitches.find(
     (s) => s._id === uplinkSwitch,
+  );
+
+  const renderDeviceNameInput = () => (
+    <div className="space-y-1.5">
+      <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+        Device Name
+      </Label>
+      <Input
+        placeholder="e.g. OPOL, OPOL_ST, RZQ-TMZ"
+        value={deviceName}
+        onChange={(e) => setDeviceName(e.target.value)}
+        className={`h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm ${
+          scannedFields.has("deviceName") ? "scan-field-highlight" : ""
+        }`}
+      />
+      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+        e.g. OPOL, OPOL_ST, RZQ-TMZ
+      </p>
+    </div>
+  );
+
+  const renderMacAddressInput = () => (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+          MAC Address <span className="text-rose-500">*</span>
+        </Label>
+        <button
+          type="button"
+          onClick={() => {
+            setScannerTargetField("MAC Address");
+            setScannerOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/60 dark:border-cyan-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 transition-colors"
+        >
+          <ScanBarcode className="w-3.5 h-3.5" />
+          <span>Scan MAC</span>
+        </button>
+      </div>
+      <Input
+        placeholder="AA:BB:CC:DD:EE:FF"
+        value={macAddress}
+        onChange={(e) => setMacAddress(e.target.value)}
+        className={`h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 font-mono text-sm uppercase ${
+          scannedFields.has("macAddress") ? "scan-field-highlight" : ""
+        }`}
+      />
+    </div>
+  );
+
+  const renderConnectedServerSelect = () => (
+    <div className="space-y-1.5">
+      <Label className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center justify-between">
+        <span>
+          Connected Server <span className="text-rose-500">*</span>
+        </span>
+        {loadingServers && (
+          <span className="text-[10px] text-slate-400">
+            Loading servers...
+          </span>
+        )}
+      </Label>
+      <Select value={server} onValueChange={setServer}>
+        <SelectTrigger className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm">
+          <SelectValue placeholder="Select Connected Server" />
+        </SelectTrigger>
+        <SelectContent className="dark:bg-slate-900 dark:border-slate-800 max-h-60">
+          {availableServers.map((srv) => (
+            <SelectItem key={srv._id} value={srv._id} className="py-2">
+              #{srv.sl} — {srv.deviceName}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+
+  const renderDescriptionTextarea = (
+    required: boolean,
+    placeholder: string,
+  ) => (
+    <div className="space-y-1.5">
+      <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+        Description (Bengali / English){" "}
+        {required && <span className="text-rose-500">*</span>}
+      </Label>
+      <Textarea
+        dir="auto"
+        placeholder={placeholder}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        rows={3}
+        className="rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm leading-relaxed whitespace-pre-wrap"
+      />
+    </div>
   );
 
   return (
@@ -617,9 +756,9 @@ export function DeviceFormDialog({
         <DialogHeader className="border-b border-slate-100 dark:border-slate-800 pb-3 sm:pb-4">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <DialogTitle className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 sm:gap-2.5">
-                <span className="p-1.5 sm:p-2 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 shrink-0">
-                  <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
+              <DialogTitle className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+                <span className="p-2 rounded-xl bg-cyan-50 dark:bg-cyan-950/50 text-cyan-600 dark:text-cyan-400 shrink-0">
+                  <HeaderIcon className="w-5 h-5" />
                 </span>
                 <span className="truncate">
                   {isEditing
@@ -627,11 +766,13 @@ export function DeviceFormDialog({
                     : `Quick Add ${getTypeName(deviceType)}`}
                 </span>
               </DialogTitle>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {isEditing
-                  ? "Update network specifications and deployment properties."
-                  : "Simple, fast mobile-friendly entry. Fill required fields to submit."}
-              </p>
+              {!isQuickAddFour && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {isEditing
+                    ? "Update network specifications and deployment properties."
+                    : "Simple, fast mobile-friendly entry. Fill required fields to submit."}
+                </p>
+              )}
             </div>
           </div>
         </DialogHeader>
@@ -664,6 +805,9 @@ export function DeviceFormDialog({
                   if (val === "server") {
                     setServer("");
                   }
+                  if (val !== "antenna") {
+                    setFrequency("");
+                  }
                 }}
               >
                 <SelectTrigger className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-900 font-semibold text-sm">
@@ -687,75 +831,42 @@ export function DeviceFormDialog({
           )}
 
           {/* ========================================================================= */}
-          {/* MAIN REQUIRED FORM FIELDS (EXACT ORDER PER SPECIFICATION) */}
+          {/* MAIN FORM FIELDS (EXACT ORDER PER SPECIFICATION) */}
           {/* ========================================================================= */}
-          <div className="space-y-3.5 bg-slate-50/50 dark:bg-slate-950/30 p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-                {deviceType === "server"
-                  ? "Server Details"
-                  : isAntennaOrAccessPoint(deviceType)
-                    ? "Device Details"
+          <div
+            className={
+              isQuickAddFour
+                ? "space-y-3.5"
+                : "space-y-3.5 bg-slate-50/50 dark:bg-slate-950/30 p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800"
+            }
+          >
+            {!isQuickAddFour && (
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                  {deviceType === "server"
+                    ? "Server Details"
                     : "Main Form (All Required)"}
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">
-                {deviceType === "server" || isAntennaOrAccessPoint(deviceType)
-                  ? "Fields marked * are mandatory"
-                  : "All fields below are mandatory"}
-              </span>
-            </div>
+                </span>
+                <span className="text-[10px] text-slate-400 font-medium">
+                  {deviceType === "server"
+                    ? "Fields marked * are mandatory"
+                    : "All fields below are mandatory"}
+                </span>
+              </div>
+            )}
 
             {/* ------------------------------------------------------------- */}
-            {/* 1. ACCESS POINT FORM (Exact order: MAC, AP Number, Server, Customer Name, Mobile, GPS Link, Description) */}
+            {/* 1. ACCESS POINT FORM (Device Name, MAC, AP Number, Connected Server, Customer Name, Mobile Number, Description, Location) */}
             {/* ------------------------------------------------------------- */}
             {deviceType === "access-point" && (
-              <div className="space-y-3">
-                {/* 1. MAC Address */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      1. MAC Address <span className="text-rose-500">*</span>
-                    </Label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 inline-flex items-center gap-1"
-                    >
-                      <Camera className="w-3.5 h-3.5" /> Scan MAC
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <Input
-                      placeholder="AA:BB:CC:DD:EE:FF"
-                      value={macAddress}
-                      onChange={(e) => setMacAddress(e.target.value)}
-                      className={`h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 font-mono text-sm uppercase pr-10 ${
-                        scannedFields.has("macAddress")
-                          ? "scan-field-highlight"
-                          : ""
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      title="Live Scan MAC Address"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-500 transition-colors p-1"
-                    >
-                      <ScanBarcode className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
+              <div className="space-y-3.5">
+                {renderDeviceNameInput()}
+                {renderMacAddressInput()}
 
-                {/* 2. AP Number */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    2. AP Number <span className="text-rose-500">*</span>
+                {/* AP Number */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    AP Number <span className="text-rose-500">*</span>
                   </Label>
                   <Input
                     placeholder="e.g. AP-001 or AP-North-05"
@@ -765,66 +876,45 @@ export function DeviceFormDialog({
                   />
                 </div>
 
-                {/* 3. Connected Server */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
-                    <span>
-                      3. Connected Server{" "}
-                      <span className="text-rose-500">*</span>
-                    </span>
-                    {loadingServers && (
-                      <span className="text-[10px] text-slate-400">
-                        Loading servers...
-                      </span>
-                    )}
+                {renderConnectedServerSelect()}
+
+                {/* Customer Name */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Customer Name <span className="text-rose-500">*</span>
                   </Label>
-                  <Select value={server} onValueChange={setServer}>
-                    <SelectTrigger className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm">
-                      <SelectValue placeholder="Select Connected Server" />
-                    </SelectTrigger>
-                    <SelectContent className="dark:bg-slate-900 dark:border-slate-800 max-h-60">
-                      {availableServers.map((srv) => (
-                        <SelectItem
-                          key={srv._id}
-                          value={srv._id}
-                          className="py-2"
-                        >
-                          #{srv.sl} — {srv.deviceName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <Input
+                    placeholder="e.g. Md. Rahim"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
+                  />
                 </div>
 
-                {/* 4. Customer Name & 5. Mobile Number (Responsive 2-col on desktop) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      4. Customer Name <span className="text-rose-500">*</span>
-                    </Label>
-                    <Input
-                      placeholder="e.g. Md. Rahim Uddin"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      5. Mobile Number <span className="text-rose-500">*</span>
-                    </Label>
-                    <Input
-                      type="tel"
-                      placeholder="e.g. 01700000000"
-                      value={customerMobile}
-                      onChange={(e) => setCustomerMobile(e.target.value)}
-                      className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
-                    />
-                  </div>
+                {/* Mobile Number */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Mobile Number <span className="text-rose-500">*</span>
+                  </Label>
+                  <Input
+                    type="tel"
+                    placeholder="Enter mobile number"
+                    value={customerMobile}
+                    onChange={(e) => setCustomerMobile(e.target.value)}
+                    className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
+                  />
                 </div>
 
-                {/* 6. Location & Description */}
-                <LocationDescriptionEditor
+                {/* Description (directly above Location) */}
+                {renderDescriptionTextarea(
+                  false,
+                  "Inside the customer room, beside the window.",
+                )}
+
+                {/* Location */}
+                <LocationPickerSection
+                  label="Location"
+                  optionalTag
                   googleMapsUrl={locationGoogleMapsUrl}
                   onGoogleMapsUrlChange={setLocationGoogleMapsUrl}
                   latitude={locationLat}
@@ -833,336 +923,57 @@ export function DeviceFormDialog({
                     setLocationLat(lat);
                     setLocationLng(lng);
                   }}
-                  description={description}
-                  onDescriptionChange={setDescription}
                 />
               </div>
             )}
 
             {/* ------------------------------------------------------------- */}
-            {/* 2. ROUTER FORM (Exact order: MAC, Server, Customer Name, Mobile, GPS Link, Description) */}
+            {/* 2. ROUTER FORM (Device Name, MAC, Connected Server, Customer Name, Mobile Number, Description, Location) */}
             {/* ------------------------------------------------------------- */}
             {deviceType === "router" && (
-              <div className="space-y-3">
-                {/* 1. MAC Address */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      1. MAC Address <span className="text-rose-500">*</span>
-                    </Label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 inline-flex items-center gap-1"
-                    >
-                      <Camera className="w-3.5 h-3.5" /> Scan MAC
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <Input
-                      placeholder="AA:BB:CC:DD:EE:FF"
-                      value={macAddress}
-                      onChange={(e) => setMacAddress(e.target.value)}
-                      className={`h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 font-mono text-sm uppercase pr-10 ${
-                        scannedFields.has("macAddress")
-                          ? "scan-field-highlight"
-                          : ""
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      title="Live Scan MAC Address"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-500 transition-colors p-1"
-                    >
-                      <ScanBarcode className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
+              <div className="space-y-3.5">
+                {renderDeviceNameInput()}
+                {renderMacAddressInput()}
+                {renderConnectedServerSelect()}
 
-                {/* 2. Connected Server */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
-                    <span>
-                      2. Connected Server{" "}
-                      <span className="text-rose-500">*</span>
-                    </span>
-                    {loadingServers && (
-                      <span className="text-[10px] text-slate-400">
-                        Loading servers...
-                      </span>
-                    )}
-                  </Label>
-                  <Select value={server} onValueChange={setServer}>
-                    <SelectTrigger className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm">
-                      <SelectValue placeholder="Select Connected Server" />
-                    </SelectTrigger>
-                    <SelectContent className="dark:bg-slate-900 dark:border-slate-800 max-h-60">
-                      {availableServers.map((srv) => (
-                        <SelectItem
-                          key={srv._id}
-                          value={srv._id}
-                          className="py-2"
-                        >
-                          #{srv.sl} — {srv.deviceName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* 3. Customer Name & 4. Mobile Number */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      3. Customer Name <span className="text-rose-500">*</span>
-                    </Label>
-                    <Input
-                      placeholder="e.g. Md. Rahim Uddin"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      4. Mobile Number <span className="text-rose-500">*</span>
-                    </Label>
-                    <Input
-                      type="tel"
-                      placeholder="e.g. 01700000000"
-                      value={customerMobile}
-                      onChange={(e) => setCustomerMobile(e.target.value)}
-                      className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
-                    />
-                  </div>
-                </div>
-
-                {/* 5. GPS Link */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    5. GPS Link <span className="text-rose-500">*</span>
+                {/* Customer Name */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Customer Name <span className="text-rose-500">*</span>
                   </Label>
                   <Input
-                    placeholder="https://maps.google.com/?q=23.8103,90.4125"
-                    value={gpsLink}
-                    onChange={(e) => setGpsLink(e.target.value)}
+                    placeholder="e.g. Md. Rahim"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
                     className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
                   />
                 </div>
 
-                {/* 6. Description (Free Text) */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    6. Description (Free Text){" "}
-                    <span className="text-rose-500">*</span>
-                  </Label>
-                  <Textarea
-                    placeholder="Enter any deployment info, customer package or location details..."
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    rows={2}
-                    className="rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm resize-none"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* ------------------------------------------------------------- */}
-            {/* 3. SWITCH FORM (Exact order: MAC, Connected Server, GPS Link / Location, Description) */}
-            {/* ------------------------------------------------------------- */}
-            {deviceType === "switch" && (
-              <div className="space-y-3">
-                {/* 1. MAC Address */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      1. MAC Address <span className="text-rose-500">*</span>
-                    </Label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 inline-flex items-center gap-1"
-                    >
-                      <Camera className="w-3.5 h-3.5" /> Scan MAC
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <Input
-                      placeholder="AA:BB:CC:DD:EE:FF"
-                      value={macAddress}
-                      onChange={(e) => setMacAddress(e.target.value)}
-                      className={`h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 font-mono text-sm uppercase pr-10 ${
-                        scannedFields.has("macAddress")
-                          ? "scan-field-highlight"
-                          : ""
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      title="Live Scan MAC Address"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-500 transition-colors p-1"
-                    >
-                      <ScanBarcode className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 2. Connected Server */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
-                    <span>
-                      2. Connected Server{" "}
-                      <span className="text-rose-500">*</span>
-                    </span>
-                    {loadingServers && (
-                      <span className="text-[10px] text-slate-400">
-                        Loading servers...
-                      </span>
-                    )}
-                  </Label>
-                  <Select value={server} onValueChange={setServer}>
-                    <SelectTrigger className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm">
-                      <SelectValue placeholder="Select Connected Server" />
-                    </SelectTrigger>
-                    <SelectContent className="dark:bg-slate-900 dark:border-slate-800 max-h-60">
-                      {availableServers.map((srv) => (
-                        <SelectItem
-                          key={srv._id}
-                          value={srv._id}
-                          className="py-2"
-                        >
-                          #{srv.sl} — {srv.deviceName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* 3. GPS Link / Location */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    3. GPS Link / Location{" "}
-                    <span className="text-rose-500">*</span>
+                {/* Mobile Number */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Mobile Number <span className="text-rose-500">*</span>
                   </Label>
                   <Input
-                    placeholder="e.g. Rack A-02, Core Room or https://maps.google.com/..."
-                    value={gpsLink}
-                    onChange={(e) => setGpsLink(e.target.value)}
+                    type="tel"
+                    placeholder="Enter mobile number"
+                    value={customerMobile}
+                    onChange={(e) => setCustomerMobile(e.target.value)}
                     className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
                   />
                 </div>
 
-                {/* 4. Description (Free Text) */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    4. Description (Free Text){" "}
-                    <span className="text-rose-500">*</span>
-                  </Label>
-                  <Textarea
-                    placeholder="Enter switch distribution role, building location, or cabinet notes..."
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    rows={2}
-                    className="rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm resize-none"
-                  />
-                </div>
-              </div>
-            )}
+                {/* Description (directly above Location) */}
+                {renderDescriptionTextarea(
+                  true,
+                  "Enter building access instructions, floor info, landmarks, or customer deployment notes...",
+                )}
 
-            {/* ------------------------------------------------------------- */}
-            {/* 4. ANTENNA FORM (Exact order: MAC, Connected Server, Location / GPS Link, Description) */}
-            {/* ------------------------------------------------------------- */}
-            {deviceType === "antenna" && (
-              <div className="space-y-3">
-                {/* 1. MAC Address */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      1. MAC Address <span className="text-rose-500">*</span>
-                    </Label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 inline-flex items-center gap-1"
-                    >
-                      <Camera className="w-3.5 h-3.5" /> Scan MAC
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <Input
-                      placeholder="AA:BB:CC:DD:EE:FF"
-                      value={macAddress}
-                      onChange={(e) => setMacAddress(e.target.value)}
-                      className={`h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 font-mono text-sm uppercase pr-10 ${
-                        scannedFields.has("macAddress")
-                          ? "scan-field-highlight"
-                          : ""
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScannerTargetField("MAC Address");
-                        setScannerOpen(true);
-                      }}
-                      title="Live Scan MAC Address"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-500 transition-colors p-1"
-                    >
-                      <ScanBarcode className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 2. Connected Server */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
-                    <span>
-                      2. Connected Server{" "}
-                      <span className="text-rose-500">*</span>
-                    </span>
-                    {loadingServers && (
-                      <span className="text-[10px] text-slate-400">
-                        Loading servers...
-                      </span>
-                    )}
-                  </Label>
-                  <Select value={server} onValueChange={setServer}>
-                    <SelectTrigger className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm">
-                      <SelectValue placeholder="Select Connected Server" />
-                    </SelectTrigger>
-                    <SelectContent className="dark:bg-slate-900 dark:border-slate-800 max-h-60">
-                      {availableServers.map((srv) => (
-                        <SelectItem
-                          key={srv._id}
-                          value={srv._id}
-                          className="py-2"
-                        >
-                          #{srv.sl} — {srv.deviceName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* 3. Location & Description */}
-                <LocationDescriptionEditor
+                {/* Location */}
+                <LocationPickerSection
+                  label="Location"
+                  required
+                  allowPlainTextFallback
                   googleMapsUrl={locationGoogleMapsUrl}
                   onGoogleMapsUrlChange={setLocationGoogleMapsUrl}
                   latitude={locationLat}
@@ -1171,8 +982,69 @@ export function DeviceFormDialog({
                     setLocationLat(lat);
                     setLocationLng(lng);
                   }}
-                  description={description}
-                  onDescriptionChange={setDescription}
+                />
+              </div>
+            )}
+
+            {/* ------------------------------------------------------------- */}
+            {/* 3. SWITCH FORM (Device Name, MAC, Connected Server, Description, Location) */}
+            {/* ------------------------------------------------------------- */}
+            {deviceType === "switch" && (
+              <div className="space-y-3.5">
+                {renderDeviceNameInput()}
+                {renderMacAddressInput()}
+                {renderConnectedServerSelect()}
+
+                {/* Description (directly above Location) */}
+                {renderDescriptionTextarea(
+                  true,
+                  "Enter switch distribution role, building/floor access, cabinet notes, or landmarks...",
+                )}
+
+                {/* Location */}
+                <LocationPickerSection
+                  label="Location"
+                  required
+                  allowPlainTextFallback
+                  googleMapsUrl={locationGoogleMapsUrl}
+                  onGoogleMapsUrlChange={setLocationGoogleMapsUrl}
+                  latitude={locationLat}
+                  longitude={locationLng}
+                  onCoordinatesChange={(lat, lng) => {
+                    setLocationLat(lat);
+                    setLocationLng(lng);
+                  }}
+                />
+              </div>
+            )}
+
+            {/* ------------------------------------------------------------- */}
+            {/* 4. ANTENNA FORM (Device Name, MAC, Connected Server, Description, Location) */}
+            {/* ------------------------------------------------------------- */}
+            {deviceType === "antenna" && (
+              <div className="space-y-3.5">
+                {renderDeviceNameInput()}
+                {renderMacAddressInput()}
+                {renderConnectedServerSelect()}
+
+                {/* Description (directly above Location) */}
+                {renderDescriptionTextarea(
+                  false,
+                  "Main building rooftop, beside the water tank.",
+                )}
+
+                {/* Location */}
+                <LocationPickerSection
+                  label="Location"
+                  optionalTag
+                  googleMapsUrl={locationGoogleMapsUrl}
+                  onGoogleMapsUrlChange={setLocationGoogleMapsUrl}
+                  latitude={locationLat}
+                  longitude={locationLng}
+                  onCoordinatesChange={(lat, lng) => {
+                    setLocationLat(lat);
+                    setLocationLng(lng);
+                  }}
                 />
               </div>
             )}
@@ -1390,22 +1262,27 @@ export function DeviceFormDialog({
           {/* SMALL EXPANDABLE BUTTON: More (Optional) */}
           {/* ========================================================================= */}
           {deviceType !== "server" && (
-            <div className="pt-1">
+            <div className="space-y-1 pt-1">
               <button
                 type="button"
                 onClick={() => setShowMore((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors shadow-2xs"
+                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
-                {showMore ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-                )}
-                <span>More (Optional)</span>
-                <span className="text-[10px] text-slate-400 font-normal">
-                  {showMore ? "(click to collapse)" : "(IP, Uplink, etc.)"}
+                <span className="inline-flex items-center gap-2">
+                  {showMore ? (
+                    <ChevronUp className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                  )}
+                  <span>More (Optional)</span>
+                </span>
+                <span className="text-[11px] text-slate-400 font-normal">
+                  {showMore ? "Hide" : "Show"}
                 </span>
               </button>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 px-0.5">
+                IP, Uplink, etc.
+              </p>
             </div>
           )}
 
@@ -1424,18 +1301,20 @@ export function DeviceFormDialog({
                 </span>
               </div>
 
-              {/* Device Name */}
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Device Name
-                </Label>
-                <Input
-                  placeholder="e.g. Tower North Sector 1 or custom identifier"
-                  value={deviceName}
-                  onChange={(e) => setDeviceName(e.target.value)}
-                  className="h-9 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-xs"
-                />
-              </div>
+              {/* Device Name (only for custom device types; moved to top for Antenna, AP, Router, Switch) */}
+              {!isQuickAddFormDevice(deviceType) && (
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Device Name
+                  </Label>
+                  <Input
+                    placeholder="e.g. Tower North Sector 1 or custom identifier"
+                    value={deviceName}
+                    onChange={(e) => setDeviceName(e.target.value)}
+                    className="h-9 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-xs"
+                  />
+                </div>
+              )}
 
               {/* IPv4 Address & Online Link */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1631,20 +1510,20 @@ export function DeviceFormDialog({
           )}
 
           {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
             <Button
               type="button"
               variant="outline"
               onClick={() => handleOpenChange(false)}
               disabled={submitting}
-              className="rounded-xl border-slate-200 dark:border-slate-800 h-10 px-4 text-xs font-semibold"
+              className="w-full rounded-xl border-slate-200 dark:border-slate-800 h-10 text-xs sm:text-sm font-semibold"
             >
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={submitting || !macAddress.trim()}
-              className="rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs h-10 px-5 shadow-sm"
+              className="w-full rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-semibold text-xs sm:text-sm h-10 shadow-sm"
             >
               {submitting ? (
                 <>
@@ -1658,6 +1537,8 @@ export function DeviceFormDialog({
                 ) : (
                   "Save Changes"
                 )
+              ) : isQuickAddFour ? (
+                `Add ${getTypeName(deviceType)}`
               ) : (
                 "Create Device"
               )}
