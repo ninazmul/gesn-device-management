@@ -22,7 +22,9 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { DeviceStatusBadge } from "./DeviceStatusBadge";
+import { AntennaApSearchCard } from "./AntennaApSearchCard";
 import { CopyButton } from "@/components/shared/CopyButton";
+import { isAntennaOrAccessPoint } from "@/lib/location-utils";
 import { DeviceStatusDialog } from "./DeviceStatusDialog";
 import { DeviceFormDialog } from "./DeviceFormDialog";
 import { RejectDeviceDialog } from "./RejectDeviceDialog";
@@ -216,6 +218,136 @@ export function DeviceMobileCards({
   return (
     <div className="space-y-3 block lg:hidden">
       {devices.map((device, index) => {
+        if (!storageMode && isAntennaOrAccessPoint(device.deviceType)) {
+          const canAccessPortal = isSuperAdmin || isEngineer || canEditDevice;
+          const canChangeStatus =
+            canEditDevice ||
+            canArchiveDevice ||
+            canApproveDevice ||
+            (canStoreDevice && device.status !== "Storage");
+          const canEditThis =
+            canEditDevice ||
+            (device.status === "Frozen" &&
+              Boolean(device.rejectedBy?.reason || device.rejectionReason) &&
+              admin?.role === "editor");
+          const showPendingControls =
+            device.status === "Pending" && canApprovePendingDevice;
+
+          const hasAnyAdminActions =
+            (device.onlineLink && canAccessPortal) ||
+            showPendingControls ||
+            canChangeStatus ||
+            canEditThis ||
+            canRemoveDevice ||
+            isSuperAdmin;
+
+          return (
+            <AntennaApSearchCard
+              key={device._id}
+              device={device}
+              footerActions={
+                hasAnyAdminActions ? (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {device.onlineLink && canAccessPortal && (
+                        <a
+                          href={
+                            device.onlineLink.startsWith("http")
+                              ? device.onlineLink
+                              : `http://${device.onlineLink}`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-sky-600 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/40"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Portal
+                        </a>
+                      )}
+                      {canChangeStatus && (
+                        <button
+                          type="button"
+                          onClick={() => setStatusDevice(device)}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          Status
+                        </button>
+                      )}
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          disabled={togglingId === device._id}
+                          onClick={(e) => handleToggleActive(e, device._id)}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                        >
+                          {device.status === "Online"
+                            ? "Set Pending"
+                            : "Set Online"}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {showPendingControls && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={approvingId === device._id}
+                            onClick={(e) => handleApproveDevice(e, device._id)}
+                            className="flex min-h-8 items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                          >
+                            {approvingId === device._id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRejectingDevice(device)}
+                            className="flex min-h-8 items-center gap-1 rounded-lg border border-rose-700 bg-rose-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-rose-800"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      {canEditThis && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingDevice(device)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40"
+                          title={
+                            device.status === "Frozen" &&
+                            Boolean(
+                              device.rejectedBy?.reason ||
+                              device.rejectionReason,
+                            )
+                              ? "Update & Resubmit"
+                              : "Edit Device"
+                          }
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      )}
+                      {canRemoveDevice && (
+                        <button
+                          type="button"
+                          onClick={() => setDeletingDevice(device)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : undefined
+              }
+            />
+          );
+        }
+
         const Icon = getDeviceIcon(device.deviceType);
         const displaySerial = (page - 1) * limit + index + 1;
         return (

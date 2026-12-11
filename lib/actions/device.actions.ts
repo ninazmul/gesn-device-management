@@ -26,9 +26,16 @@ import type {
   DeviceStatus,
   GetDevicesParams,
   IDevice,
+  IDeviceLocation,
   ISwitchOption,
   IServerOption,
 } from "@/types";
+import {
+  isAntennaOrAccessPoint,
+  normalizeDescriptionText,
+  sanitizeLocationInput,
+  validateGoogleMapsUrl,
+} from "@/lib/location-utils";
 
 import {
   getCurrentAdminProfile,
@@ -476,6 +483,7 @@ export async function createDevice(data: {
   customerName?: string;
   customerMobile?: string;
   gpsLink?: string;
+  location?: IDeviceLocation | null;
   status?: DeviceStatus;
   rejectionReason?: string;
 }) {
@@ -548,10 +556,6 @@ export async function createDevice(data: {
       throw new Error("Customer Name is required for Access Point");
     if (!data.customerMobile?.trim())
       throw new Error("Mobile Number is required for Access Point");
-    if (!data.gpsLink?.trim())
-      throw new Error("GPS Link is required for Access Point");
-    if (!data.description?.trim())
-      throw new Error("Description is required for Access Point");
   } else if (type === "router") {
     if (!data.server)
       throw new Error("Connected Server is required for Router");
@@ -573,10 +577,6 @@ export async function createDevice(data: {
   } else if (type === "antenna") {
     if (!data.server)
       throw new Error("Connected Server is required for Antenna");
-    if (!data.gpsLink?.trim())
-      throw new Error("Location / GPS Link is required for Antenna");
-    if (!data.description?.trim())
-      throw new Error("Description is required for Antenna");
   }
 
   if (data.server && type !== "server") {
@@ -595,6 +595,29 @@ export async function createDevice(data: {
   // Devices registered from Storage must be approved before becoming Online.
   const finalStatus: DeviceStatus = "Pending";
 
+  let resolvedLocation: IDeviceLocation | null = null;
+  let resolvedGpsLink = data.gpsLink?.trim() || "";
+  let resolvedDescription = data.description?.trim() || "";
+
+  if (isAntennaOrAccessPoint(type)) {
+    resolvedDescription = normalizeDescriptionText(data.description);
+    if (data.location !== undefined) {
+      const sanitized = sanitizeLocationInput(data.location);
+      resolvedLocation = sanitized.location;
+      resolvedGpsLink = sanitized.gpsLink;
+    } else if (resolvedGpsLink) {
+      try {
+        const sanitized = sanitizeLocationInput({
+          googleMapsUrl: resolvedGpsLink,
+        });
+        resolvedLocation = sanitized.location;
+        resolvedGpsLink = sanitized.gpsLink;
+      } catch {
+        // Keep legacy plain gpsLink if provided via non-form import
+      }
+    }
+  }
+
   existingDevice.set({
     deviceType: type,
     deviceName,
@@ -604,7 +627,7 @@ export async function createDevice(data: {
         : undefined,
     uplinkSwitch: data.uplinkSwitch ? data.uplinkSwitch : null,
     server: type !== "server" && data.server ? data.server : null,
-    description: data.description?.trim() || "",
+    description: resolvedDescription,
     onlineLink: data.onlineLink?.trim() || "",
     macAddress: normalizedMAC,
     ipAddress: rawIp,
@@ -614,7 +637,8 @@ export async function createDevice(data: {
     apNumber: data.apNumber?.trim() || "",
     customerName: data.customerName?.trim() || "",
     customerMobile: data.customerMobile?.trim() || "",
-    gpsLink: data.gpsLink?.trim() || "",
+    gpsLink: resolvedGpsLink,
+    location: isAntennaOrAccessPoint(type) ? resolvedLocation : undefined,
     status: finalStatus,
     rejectionReason: "",
     submittedBy: {
@@ -708,6 +732,7 @@ export async function updateDevice(
     customerName?: string;
     customerMobile?: string;
     gpsLink?: string;
+    location?: IDeviceLocation | null;
     status?: DeviceStatus;
   },
 ) {
@@ -765,8 +790,11 @@ export async function updateDevice(
   if (data.server !== undefined) {
     updatePayload.server = data.server || null;
   }
-  if (data.description !== undefined)
-    updatePayload.description = data.description.trim();
+  if (data.description !== undefined) {
+    updatePayload.description = isAntennaOrAccessPoint(requestedType)
+      ? normalizeDescriptionText(data.description)
+      : data.description.trim();
+  }
   if (data.onlineLink !== undefined)
     updatePayload.onlineLink = data.onlineLink.trim();
 
@@ -805,7 +833,13 @@ export async function updateDevice(
     updatePayload.customerName = data.customerName.trim();
   if (data.customerMobile !== undefined)
     updatePayload.customerMobile = data.customerMobile.trim();
-  if (data.gpsLink !== undefined) updatePayload.gpsLink = data.gpsLink.trim();
+  if (isAntennaOrAccessPoint(requestedType) && data.location !== undefined) {
+    const sanitized = sanitizeLocationInput(data.location);
+    updatePayload.location = sanitized.location;
+    updatePayload.gpsLink = sanitized.gpsLink;
+  } else if (data.gpsLink !== undefined) {
+    updatePayload.gpsLink = data.gpsLink.trim();
+  }
 
   const isResubmission =
     device.status === "Frozen" &&
@@ -930,6 +964,7 @@ export async function updateDevice(
   safeRevalidatePath(
     `/devices/${updatedDevice.deviceType.toLowerCase().trim()}`,
   );
+  safeRevalidatePath(deviceLink);
   if (updatedDevice.uplinkSwitch) {
     safeRevalidatePath(`/devices/switch/${updatedDevice.uplinkSwitch}`);
   }
@@ -938,6 +973,116 @@ export async function updateDevice(
   }
 
   return JSON.parse(JSON.stringify(updatedDevice)) as IDevice;
+}
+
+function assertCanEditLocationAndDescription(
+  actor: NonNullable<Awaited<ReturnType<typeof getCurrentAdminProfile>>>,
+  deviceType: string,
+) {
+  const isSuperAdmin = actor.role === "super_admin";
+  const canEdit =
+    isSuperAdmin || Boolean(actor.granularPermissions?.device_edit);
+  if (!canEdit) {
+    throw new Error(
+      "Forbidden: You do not have permission to edit device location or description.",
+    );
+  }
+  if (!isAntennaOrAccessPoint(deviceType)) {
+    throw new Error(
+      "Location & Description management is only supported for Antenna and Access Point devices.",
+    );
+  }
+}
+
+export async function updateDeviceLocationAndDescription(
+  id: string,
+  data: {
+    location?: IDeviceLocation | null;
+    description?: string;
+    updateLocation?: boolean;
+    updateDescription?: boolean;
+  },
+) {
+  const actor = await requirePermission("devices", "write");
+  await connectToDatabase();
+
+  const device = await Device.findById(id);
+  if (!device) {
+    throw new Error("Device not found");
+  }
+
+  assertCanEditLocationAndDescription(actor, device.deviceType);
+
+  const updatePayload: Record<string, unknown> = {};
+  const shouldUpdateLocation =
+    data.updateLocation !== undefined
+      ? data.updateLocation
+      : data.location !== undefined;
+  const shouldUpdateDescription =
+    data.updateDescription !== undefined
+      ? data.updateDescription
+      : data.description !== undefined;
+
+  if (shouldUpdateLocation) {
+    const sanitized = sanitizeLocationInput(data.location ?? null);
+    updatePayload.location = sanitized.location;
+    updatePayload.gpsLink = sanitized.gpsLink;
+  }
+
+  if (shouldUpdateDescription) {
+    updatePayload.description = normalizeDescriptionText(data.description);
+  }
+
+  if (Object.keys(updatePayload).length === 0) {
+    return JSON.parse(JSON.stringify(device)) as IDevice;
+  }
+
+  const updatedDevice = await Device.findByIdAndUpdate(id, updatePayload, {
+    new: true,
+    runValidators: true,
+  })
+    .populate("uplinkSwitch", "sl deviceName totalPorts ipAddress status")
+    .populate("server", "sl deviceName ipAddress status");
+
+  if (!updatedDevice) {
+    throw new Error("Device not found");
+  }
+
+  const typeSlug = updatedDevice.deviceType.toLowerCase().trim();
+  const deviceLink = `/devices/${typeSlug}/${updatedDevice._id}`;
+
+  await logActivityAndNotify({
+    actor,
+    action: "UPDATE_DEVICE",
+    module: "devices",
+    resourceId: updatedDevice.sl,
+    resourceName: `${updatedDevice.deviceName} (${updatedDevice.sl})`,
+    details: `Updated Location & Description for ${typeSlug} #${updatedDevice.sl} (${updatedDevice.deviceName})`,
+    link: deviceLink,
+  });
+
+  safeRevalidatePath("/");
+  safeRevalidatePath("/devices");
+  safeRevalidatePath(`/devices/${typeSlug}`);
+  safeRevalidatePath(deviceLink);
+
+  return JSON.parse(JSON.stringify(updatedDevice)) as IDevice;
+}
+
+export async function clearDeviceLocation(id: string) {
+  return updateDeviceLocationAndDescription(id, {
+    location: null,
+    updateLocation: true,
+    updateDescription: false,
+  });
+}
+
+export async function clearDeviceDescription(id: string) {
+  return updateDeviceLocationAndDescription(id, {
+    description: "",
+    updateLocation: false,
+    updateDescription: true,
+  });
 }
 
 // ==========================================
@@ -1691,12 +1836,24 @@ export async function searchGlobalDevices(searchTerm: string) {
   const term = searchTerm.trim();
   const regex = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
 
+  const matchingServerIds = await Device.find({
+    deviceType: "server",
+    deviceName: regex,
+  })
+    .select("_id")
+    .lean()
+    .then((docs) => docs.map((d) => d._id));
+
   const query: DeviceFilter = {
     $or: [
       { sl: regex },
       { deviceName: regex },
       { ipAddress: regex },
       { macAddress: regex },
+      { apNumber: regex },
+      ...(matchingServerIds.length > 0
+        ? [{ server: { $in: matchingServerIds } }]
+        : []),
     ],
   };
 
@@ -1705,8 +1862,11 @@ export async function searchGlobalDevices(searchTerm: string) {
   }
 
   const results = await Device.find(query)
-    .select("sl deviceName deviceType ipAddress macAddress status")
-    .limit(10)
+    .select(
+      "sl deviceName deviceType ipAddress macAddress status server description gpsLink location apNumber",
+    )
+    .populate("server", "sl deviceName ipAddress status")
+    .limit(25)
     .lean();
 
   return JSON.parse(JSON.stringify(results));
@@ -2266,14 +2426,34 @@ export async function importDevicesBulk(
         "gpsLongitude",
       );
       let gpsLink = rawGps;
+      let location: IDeviceLocation | undefined;
       if (!gpsLink && rawLat && rawLng) {
         gpsLink = `https://maps.google.com/?q=${rawLat},${rawLng}`;
       }
       if (
         !gpsLink &&
-        ["access-point", "router", "switch", "antenna"].includes(deviceType)
+        ["router", "switch"].includes(deviceType)
       ) {
         gpsLink = "Deployment Location";
+      }
+      if (isAntennaOrAccessPoint(deviceType)) {
+        const parsedLat = rawLat ? Number(rawLat) : null;
+        const parsedLng = rawLng ? Number(rawLng) : null;
+        const hasValidCoords =
+          parsedLat !== null &&
+          parsedLng !== null &&
+          Number.isFinite(parsedLat) &&
+          Number.isFinite(parsedLng);
+        const validMapsUrl =
+          gpsLink && validateGoogleMapsUrl(gpsLink).valid ? gpsLink : "";
+
+        if (validMapsUrl || hasValidCoords) {
+          location = {
+            googleMapsUrl: validMapsUrl || undefined,
+            latitude: hasValidCoords ? parsedLat : undefined,
+            longitude: hasValidCoords ? parsedLng : undefined,
+          };
+        }
       }
 
       // 12. Verification: Optional Activation Date
@@ -2312,6 +2492,7 @@ export async function importDevicesBulk(
           ? customerMobile
           : undefined,
         gpsLink: gpsLink || undefined,
+        location,
         activationDate,
         status,
         rejectionReason,

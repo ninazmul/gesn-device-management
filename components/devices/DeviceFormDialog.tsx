@@ -53,6 +53,13 @@ import { useBarcodeGun } from "@/hooks/useBarcodeGun";
 import type { ParsedBarcodeResult } from "@/lib/barcode";
 import { usePermissions } from "@/components/providers/PermissionContext";
 import { formatDisplaySL } from "@/lib/utils";
+import { LocationDescriptionEditor } from "./LocationDescriptionEditor";
+import {
+  isAntennaOrAccessPoint,
+  isValidCoordinates,
+  resolveDeviceLocation,
+  validateGoogleMapsUrl,
+} from "@/lib/location-utils";
 
 const BarcodeScannerModal = dynamic(
   () =>
@@ -115,6 +122,9 @@ export function DeviceFormDialog({
     deviceToEdit?.customerMobile || "",
   );
   const [gpsLink, setGpsLink] = useState(deviceToEdit?.gpsLink || "");
+  const [locationGoogleMapsUrl, setLocationGoogleMapsUrl] = useState("");
+  const [locationLat, setLocationLat] = useState<number | null>(null);
+  const [locationLng, setLocationLng] = useState<number | null>(null);
   const [description, setDescription] = useState(
     deviceToEdit?.description || "",
   );
@@ -281,6 +291,16 @@ export function DeviceFormDialog({
       setCustomerName(deviceToEdit.customerName || "");
       setCustomerMobile(deviceToEdit.customerMobile || "");
       setGpsLink(deviceToEdit.gpsLink || "");
+      if (isAntennaOrAccessPoint(deviceToEdit.deviceType)) {
+        const resolved = resolveDeviceLocation(deviceToEdit);
+        setLocationGoogleMapsUrl(resolved.googleMapsUrl);
+        setLocationLat(resolved.latitude);
+        setLocationLng(resolved.longitude);
+      } else {
+        setLocationGoogleMapsUrl("");
+        setLocationLat(null);
+        setLocationLng(null);
+      }
       setDescription(deviceToEdit.description || "");
 
       // More fields
@@ -315,6 +335,9 @@ export function DeviceFormDialog({
       setCustomerName("");
       setCustomerMobile("");
       setGpsLink("");
+      setLocationGoogleMapsUrl("");
+      setLocationLat(null);
+      setLocationLng(null);
       setDescription("");
       setDeviceName("");
       setIpAddress("");
@@ -415,14 +438,6 @@ export function DeviceFormDialog({
         toast.error("Mobile Number is required");
         return;
       }
-      if (!gpsLink.trim()) {
-        toast.error("GPS Link is required");
-        return;
-      }
-      if (!description.trim()) {
-        toast.error("Description is required");
-        return;
-      }
     } else if (normalizedType === "router") {
       if (!server) {
         toast.error("Please select a Connected Server");
@@ -462,14 +477,6 @@ export function DeviceFormDialog({
         toast.error("Please select a Connected Server");
         return;
       }
-      if (!gpsLink.trim()) {
-        toast.error("Location / GPS Link is required");
-        return;
-      }
-      if (!description.trim()) {
-        toast.error("Description is required");
-        return;
-      }
     } else if (normalizedType === "server") {
       if (!description.trim()) {
         toast.error("Description is required");
@@ -483,11 +490,42 @@ export function DeviceFormDialog({
       }
     }
 
+    if (isAntennaOrAccessPoint(normalizedType)) {
+      const urlCheck = validateGoogleMapsUrl(locationGoogleMapsUrl);
+      if (locationGoogleMapsUrl.trim() && !urlCheck.valid) {
+        toast.error(urlCheck.error || "Invalid Google Maps URL");
+        return;
+      }
+      const hasLat = locationLat !== null;
+      const hasLng = locationLng !== null;
+      if (hasLat !== hasLng) {
+        toast.error("Please provide both Latitude and Longitude.");
+        return;
+      }
+      if (hasLat && hasLng && !isValidCoordinates(locationLat, locationLng)) {
+        toast.error(
+          "Please enter valid Latitude (-90..90) and Longitude (-180..180).",
+        );
+        return;
+      }
+    }
+
     try {
       setSubmitting(true);
       const combinedDescription = frequency.trim()
         ? `${description.trim()}\nFrequency: ${frequency.trim()}`
-        : description.trim();
+        : isAntennaOrAccessPoint(normalizedType)
+          ? description
+          : description.trim();
+
+      const isTargetType = isAntennaOrAccessPoint(normalizedType);
+      const urlCheck = isTargetType
+        ? validateGoogleMapsUrl(locationGoogleMapsUrl)
+        : null;
+      const hasTargetLocation =
+        isTargetType &&
+        (Boolean(urlCheck?.normalizedUrl) ||
+          (locationLat !== null && locationLng !== null));
 
       const payload = {
         deviceType: normalizedType,
@@ -504,7 +542,20 @@ export function DeviceFormDialog({
         customerMobile: ["access-point", "router"].includes(normalizedType)
           ? customerMobile.trim()
           : undefined,
-        gpsLink: gpsLink.trim() || undefined,
+        gpsLink: isTargetType
+          ? hasTargetLocation
+            ? urlCheck?.normalizedUrl || ""
+            : ""
+          : gpsLink.trim() || undefined,
+        location: isTargetType
+          ? hasTargetLocation
+            ? {
+                googleMapsUrl: urlCheck?.normalizedUrl || "",
+                latitude: locationLat,
+                longitude: locationLng,
+              }
+            : null
+          : undefined,
         // More (Optional) fields
         deviceName: deviceName.trim(),
         ipAddress: ipAddress.trim() || undefined,
@@ -643,10 +694,12 @@ export function DeviceFormDialog({
               <span className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
                 {deviceType === "server"
                   ? "Server Details"
-                  : "Main Form (All Required)"}
+                  : isAntennaOrAccessPoint(deviceType)
+                    ? "Device Details"
+                    : "Main Form (All Required)"}
               </span>
               <span className="text-[10px] text-slate-400 font-medium">
-                {deviceType === "server"
+                {deviceType === "server" || isAntennaOrAccessPoint(deviceType)
                   ? "Fields marked * are mandatory"
                   : "All fields below are mandatory"}
               </span>
@@ -770,33 +823,19 @@ export function DeviceFormDialog({
                   </div>
                 </div>
 
-                {/* 6. GPS Link */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    6. GPS Link <span className="text-rose-500">*</span>
-                  </Label>
-                  <Input
-                    placeholder="https://maps.google.com/?q=23.8103,90.4125"
-                    value={gpsLink}
-                    onChange={(e) => setGpsLink(e.target.value)}
-                    className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
-                  />
-                </div>
-
-                {/* 7. Description (Free Text) */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    7. Description (Free Text){" "}
-                    <span className="text-rose-500">*</span>
-                  </Label>
-                  <Textarea
-                    placeholder="Enter any relevant deployment info, location notes, or subscriber details..."
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    rows={2}
-                    className="rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm resize-none"
-                  />
-                </div>
+                {/* 6. Location & Description */}
+                <LocationDescriptionEditor
+                  googleMapsUrl={locationGoogleMapsUrl}
+                  onGoogleMapsUrlChange={setLocationGoogleMapsUrl}
+                  latitude={locationLat}
+                  longitude={locationLng}
+                  onCoordinatesChange={(lat, lng) => {
+                    setLocationLat(lat);
+                    setLocationLng(lng);
+                  }}
+                  description={description}
+                  onDescriptionChange={setDescription}
+                />
               </div>
             )}
 
@@ -1122,34 +1161,19 @@ export function DeviceFormDialog({
                   </Select>
                 </div>
 
-                {/* 3. Location / GPS Link */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    3. Location / GPS Link{" "}
-                    <span className="text-rose-500">*</span>
-                  </Label>
-                  <Input
-                    placeholder="e.g. Tower 3 North or https://maps.google.com/?q=..."
-                    value={gpsLink}
-                    onChange={(e) => setGpsLink(e.target.value)}
-                    className="h-10 rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm"
-                  />
-                </div>
-
-                {/* 4. Description (Free Text) */}
-                <div className="space-y-1">
-                  <Label className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    4. Description (Free Text){" "}
-                    <span className="text-rose-500">*</span>
-                  </Label>
-                  <Textarea
-                    placeholder="Enter tower antenna sector coverage, height, azimuth, or technical notes..."
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    rows={2}
-                    className="rounded-xl border-slate-200 dark:border-slate-800 dark:bg-slate-950 text-sm resize-none"
-                  />
-                </div>
+                {/* 3. Location & Description */}
+                <LocationDescriptionEditor
+                  googleMapsUrl={locationGoogleMapsUrl}
+                  onGoogleMapsUrlChange={setLocationGoogleMapsUrl}
+                  latitude={locationLat}
+                  longitude={locationLng}
+                  onCoordinatesChange={(lat, lng) => {
+                    setLocationLat(lat);
+                    setLocationLng(lng);
+                  }}
+                  description={description}
+                  onDescriptionChange={setDescription}
+                />
               </div>
             )}
 

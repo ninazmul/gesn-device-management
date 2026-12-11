@@ -17,6 +17,11 @@ export interface IDeviceDoc {
   customerName?: string;
   customerMobile?: string;
   gpsLink?: string;
+  location?: {
+    googleMapsUrl?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+  } | null;
   status: (typeof DEVICE_STATUSES)[number];
   submittedBy?: {
     email: string;
@@ -129,6 +134,24 @@ const DeviceSchema = new Schema(
       type: String,
       default: "",
       trim: true,
+    },
+    location: {
+      type: {
+        googleMapsUrl: {
+          type: String,
+          default: "",
+          trim: true,
+        },
+        latitude: {
+          type: Number,
+          default: null,
+        },
+        longitude: {
+          type: Number,
+          default: null,
+        },
+      },
+      default: null,
     },
     status: {
       type: String,

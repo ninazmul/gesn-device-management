@@ -43,6 +43,7 @@ import {
   approveDevice,
 } from "@/lib/actions/device.actions";
 import { formatDisplaySL } from "@/lib/utils";
+import { isAntennaOrAccessPoint } from "@/lib/location-utils";
 import { toast } from "react-hot-toast";
 import type { IDevice } from "@/types";
 import { usePermissions } from "@/components/providers/PermissionContext";
@@ -470,7 +471,11 @@ export function DeviceTable({
 
                       {/* Online Link */}
                       <TableCell className="text-center whitespace-nowrap">
-                        {device.onlineLink ? (
+                        {device.onlineLink &&
+                        (!isAntennaOrAccessPoint(device.deviceType) ||
+                          isSuperAdmin ||
+                          isEngineer ||
+                          canEditDevice) ? (
                           <a
                             href={
                               device.onlineLink.startsWith("http")

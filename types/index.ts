@@ -46,6 +46,12 @@ export interface IModel {
   updatedAt?: string | Date;
 }
 
+export interface IDeviceLocation {
+  googleMapsUrl?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
 export interface IDevice {
   _id: string;
   sl: string; // e.g. "000001"
@@ -67,6 +73,7 @@ export interface IDevice {
   customerName?: string;
   customerMobile?: string;
   gpsLink?: string;
+  location?: IDeviceLocation | null;
   status: DeviceStatus;
   submittedBy?: {
     email: string;
