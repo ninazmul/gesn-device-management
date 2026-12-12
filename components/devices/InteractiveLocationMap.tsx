@@ -5,7 +5,7 @@ import { Crosshair, Hand, MapPin, Minus, Plus } from "lucide-react";
 import { formatCoordinate } from "@/lib/location-utils";
 
 const TILE_SIZE = 256;
-const DEFAULT_CENTER = { lat: 23.8103, lng: 90.4125 };
+const DEFAULT_CENTER = { lat: 24.7136, lng: 46.6753 }; // Riyadh, Saudi Arabia
 const MIN_ZOOM = 3;
 const MAX_ZOOM = 19;
 
@@ -72,8 +72,10 @@ export function InteractiveLocationMap({
       lastExternalCoordsRef.current = key;
       setCenter({ lat: latitude as number, lng: longitude as number });
       setZoom((prev) => (prev < 15 ? 16 : prev));
-    } else if (!key) {
+    } else if (!key && lastExternalCoordsRef.current) {
       lastExternalCoordsRef.current = "";
+      setCenter(DEFAULT_CENTER);
+      setZoom(12);
     }
   }, [hasPin, latitude, longitude]);
 
