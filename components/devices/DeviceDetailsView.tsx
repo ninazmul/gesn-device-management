@@ -30,10 +30,9 @@ import { RejectDeviceDialog } from "./RejectDeviceDialog";
 import { LocationDescriptionDialog } from "./LocationDescriptionDialog";
 import { InteractiveLocationMap } from "./InteractiveLocationMap";
 import { DeleteConfirmDialog } from "@/components/shared/DeleteConfirmDialog";
+import { apiRequest } from "@/lib/api-client";
 import {
-  deleteDevice,
   toggleDeviceOnline,
-  approveDevice,
 } from "@/lib/actions/device.actions";
 import {
   formatCoordinate,
@@ -133,7 +132,7 @@ export function DeviceDetailsView({ device }: DeviceDetailsViewProps) {
   const handleDeleteConfirm = async () => {
     try {
       setIsDeleting(true);
-      await deleteDevice(device._id);
+      await apiRequest(`/api/devices/${device._id}`, { method: "DELETE" });
       toast.success(`Device #${device.sl} deleted successfully`);
       router.push(`/devices/${device.deviceType}`);
     } catch (err) {
@@ -148,7 +147,9 @@ export function DeviceDetailsView({ device }: DeviceDetailsViewProps) {
   const handleApproveDevice = async () => {
     try {
       setIsApproving(true);
-      await approveDevice(device._id);
+      await apiRequest(`/api/devices/${device._id}/approve`, {
+        method: "POST",
+      });
       toast.success("Device approved and set to Online!");
       router.refresh();
     } catch (err) {

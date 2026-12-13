@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/select";
 import { IDevice } from "@/types";
 import { usePermissions } from "@/components/providers/PermissionContext";
-import { approveDevice } from "@/lib/actions/device.actions";
+import { apiRequest } from "@/lib/api-client";
 import { RejectDeviceDialog } from "@/components/devices/RejectDeviceDialog";
 import { formatDisplaySL, formatDate } from "@/lib/utils";
 import { toast } from "react-hot-toast";
@@ -161,7 +161,9 @@ export function PendingDevicesClient({
 
     try {
       setApprovingId(device._id);
-      await approveDevice(device._id);
+      await apiRequest(`/api/devices/${device._id}/approve`, {
+        method: "POST",
+      });
       toast.success(
         `Approved #${formatDisplaySL(device.sl)} (${device.deviceName})! Device is now Online.`,
       );

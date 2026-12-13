@@ -30,11 +30,9 @@ import { DeviceFormDialog } from "./DeviceFormDialog";
 import { RejectDeviceDialog } from "./RejectDeviceDialog";
 import { DeleteConfirmDialog } from "@/components/shared/DeleteConfirmDialog";
 import {
-  deleteDevice,
-  deleteStoredDevice,
   toggleDeviceOnline,
-  approveDevice,
 } from "@/lib/actions/device.actions";
+import { apiRequest } from "@/lib/api-client";
 import { formatDisplaySL } from "@/lib/utils";
 import { toast } from "react-hot-toast";
 import type { IDevice } from "@/types";
@@ -178,11 +176,10 @@ export function DeviceMobileCards({
     if (!deletingDevice) return;
     try {
       setIsDeleting(true);
-      if (storageMode) {
-        await deleteStoredDevice(deletingDevice._id);
-      } else {
-        await deleteDevice(deletingDevice._id);
-      }
+      await apiRequest(
+        `/api/devices/${deletingDevice._id}${storageMode ? "?storage=1" : ""}`,
+        { method: "DELETE" },
+      );
       toast.success(`Device #${deletingDevice.sl} deleted successfully`);
       setDeletingDevice(null);
       router.refresh();
@@ -199,7 +196,7 @@ export function DeviceMobileCards({
     e.stopPropagation();
     try {
       setApprovingId(deviceId);
-      await approveDevice(deviceId);
+      await apiRequest(`/api/devices/${deviceId}/approve`, { method: "POST" });
       toast.success("Device approved and set to Online!");
       router.refresh();
     } catch (err) {

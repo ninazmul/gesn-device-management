@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { XCircle, Loader2 } from "lucide-react";
-import { rejectDevice } from "@/lib/actions/device.actions";
+import { apiRequest } from "@/lib/api-client";
 import { DEVICE_REJECTION_REASONS } from "@/lib/constants";
 import { formatDisplaySL } from "@/lib/utils";
 import { toast } from "react-hot-toast";
@@ -55,7 +55,10 @@ export function RejectDeviceDialog({
 
     try {
       setIsSubmitting(true);
-      await rejectDevice(device._id, reason.trim());
+      await apiRequest(`/api/devices/${device._id}/reject`, {
+        method: "POST",
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
       toast.success(
         `Device #${formatDisplaySL(device.sl)} was rejected and set to Frozen.`,
       );

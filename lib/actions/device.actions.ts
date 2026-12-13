@@ -1,5 +1,6 @@
 "use server";
 
+import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/database";
 import Device from "@/lib/database/models/device.model";
 import DeviceModel from "@/lib/database/models/model.model";
@@ -745,6 +746,9 @@ export async function updateDevice(
   },
 ) {
   const actor = await requirePermission("devices", "write");
+  if (!Types.ObjectId.isValid(id)) {
+    throw new Error("Device not found");
+  }
   await connectToDatabase();
 
   const device = await Device.findById(id);
@@ -793,10 +797,37 @@ export async function updateDevice(
       : undefined;
   }
   if (data.uplinkSwitch !== undefined) {
-    updatePayload.uplinkSwitch = data.uplinkSwitch || null;
+    const trimmedSwitch = data.uplinkSwitch?.trim() || "";
+    if (trimmedSwitch && !Types.ObjectId.isValid(trimmedSwitch)) {
+      throw new Error("Invalid UpLink Switch identifier.");
+    }
+    updatePayload.uplinkSwitch = trimmedSwitch || null;
   }
   if (data.server !== undefined) {
-    updatePayload.server = data.server || null;
+    const trimmedServer = data.server?.trim() || "";
+    if (trimmedServer) {
+      if (!Types.ObjectId.isValid(trimmedServer)) {
+        throw new Error("Invalid Connected Server identifier.");
+      }
+      const serverChanged = String(device.server || "") !== trimmedServer;
+      if (serverChanged) {
+        await validateConnectedServer(actor, trimmedServer);
+      } else {
+        const serverExists = await Device.exists({
+          _id: trimmedServer,
+          deviceType: "server",
+        });
+        if (!serverExists) {
+          throw new Error("The selected Connected Server no longer exists.");
+        }
+      }
+      updatePayload.server = trimmedServer;
+    } else {
+      if (isQuickAddFormDevice(requestedType)) {
+        throw new Error("Please select a Connected Server");
+      }
+      updatePayload.server = null;
+    }
   }
   if (data.description !== undefined) {
     updatePayload.description = isQuickAddFormDevice(requestedType)
@@ -1014,6 +1045,9 @@ export async function updateDeviceLocationAndDescription(
   },
 ) {
   const actor = await requirePermission("devices", "write");
+  if (!Types.ObjectId.isValid(id)) {
+    throw new Error("Device not found");
+  }
   await connectToDatabase();
 
   const device = await Device.findById(id);
@@ -1672,6 +1706,9 @@ export async function updateDeviceStatus(
 // ==========================================
 export async function toggleDeviceOnline(id: string) {
   const actor = await requirePermission("devices", "write");
+  if (!Types.ObjectId.isValid(id)) {
+    throw new Error("Device not found");
+  }
   await connectToDatabase();
 
   const isSuperAdmin = actor.role === "super_admin";
@@ -1807,6 +1844,9 @@ async function deleteDeviceRecord(
 
 export async function deleteDevice(id: string) {
   const actor = await requirePermission("devices", "write");
+  if (!Types.ObjectId.isValid(id)) {
+    throw new Error("Device not found");
+  }
   const isSuperAdmin = actor.role === "super_admin";
   const canDelete =
     isSuperAdmin || Boolean(actor.granularPermissions?.device_delete);
@@ -1819,6 +1859,9 @@ export async function deleteDevice(id: string) {
 
 export async function deleteStoredDevice(id: string) {
   const actor = await requirePermission("devices", "write");
+  if (!Types.ObjectId.isValid(id)) {
+    throw new Error("Device not found");
+  }
   if (actor.role !== "super_admin" && actor.role !== "engineer") {
     throw new Error(
       "Forbidden: Only Super Admins and Engineers can delete stored devices.",

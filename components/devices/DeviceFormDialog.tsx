@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -36,12 +36,8 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "react-hot-toast";
-import {
-  createDeviceWithResult,
-  updateDevice,
-  getAvailableSwitches,
-  getAvailableServers,
-} from "@/lib/actions/device.actions";
+import { createDeviceWithResult } from "@/lib/actions/device.actions";
+import { apiRequest } from "@/lib/api-client";
 import { getDeviceTypes } from "@/lib/actions/catalog.actions";
 import { PRIMARY_DEVICE_TYPES, DEVICE_STATUSES } from "@/lib/constants";
 import type {
@@ -168,6 +164,64 @@ export function DeviceFormDialog({
   const [availableServers, setAvailableServers] = useState<IServerOption[]>([]);
   const [loadingSwitches, setLoadingSwitches] = useState(false);
   const [loadingServers, setLoadingServers] = useState(false);
+  const [serversError, setServersError] = useState<string | null>(null);
+
+  const loadAvailableServers = useCallback(async () => {
+    setLoadingServers(true);
+    setLoadingSwitches(true);
+    setServersError(null);
+    try {
+      const data = await apiRequest<{
+        servers: IServerOption[];
+        switches?: ISwitchOption[];
+      }>("/api/devices/options");
+      setAvailableServers(data.servers || []);
+      setAvailableSwitches(data.switches || []);
+    } catch (err) {
+      console.error("Error loading device options:", err);
+      setServersError(
+        err instanceof Error
+          ? err.message
+          : "Failed to load available servers.",
+      );
+    } finally {
+      setLoadingServers(false);
+      setLoadingSwitches(false);
+    }
+  }, []);
+
+  const assignedServerOption = useMemo<IServerOption | null>(() => {
+    if (!deviceToEdit?.server) return null;
+    if (typeof deviceToEdit.server === "object") {
+      const srv = deviceToEdit.server as IDevice;
+      if (!srv._id) return null;
+      return {
+        _id: srv._id,
+        sl: srv.sl || "",
+        deviceName: srv.deviceName || "Assigned Server",
+        ipAddress: srv.ipAddress || "",
+        status: srv.status || "Online",
+      };
+    }
+    if (typeof deviceToEdit.server === "string" && deviceToEdit.server) {
+      return {
+        _id: deviceToEdit.server,
+        sl: "",
+        deviceName: "Assigned Server",
+        ipAddress: "",
+        status: "Online",
+      };
+    }
+    return null;
+  }, [deviceToEdit]);
+
+  const serverOptions = useMemo(() => {
+    if (!assignedServerOption) return availableServers;
+    if (availableServers.some((srv) => srv._id === assignedServerOption._id)) {
+      return availableServers;
+    }
+    return [assignedServerOption, ...availableServers];
+  }, [availableServers, assignedServerOption]);
   const [submitting, setSubmitting] = useState(false);
 
   // Scanner modal states
@@ -389,30 +443,12 @@ export function DeviceFormDialog({
         console.error("Error loading device types:", err);
       });
 
-    setLoadingServers(true);
-    getAvailableServers()
-      .then((servers) => {
-        if (isMounted) setAvailableServers(servers);
-      })
-      .catch((err) => console.error("Error loading servers:", err))
-      .finally(() => {
-        if (isMounted) setLoadingServers(false);
-      });
-
-    setLoadingSwitches(true);
-    getAvailableSwitches()
-      .then((switches) => {
-        if (isMounted) setAvailableSwitches(switches);
-      })
-      .catch((err) => console.error("Error loading switches:", err))
-      .finally(() => {
-        if (isMounted) setLoadingSwitches(false);
-      });
+    void loadAvailableServers();
 
     return () => {
       isMounted = false;
     };
-  }, [open]);
+  }, [open, loadAvailableServers]);
 
   useEffect(() => {
     if (!open) {
@@ -602,7 +638,13 @@ export function DeviceFormDialog({
       };
 
       if (isEditing && deviceToEdit) {
-        await updateDevice(deviceToEdit._id, payload);
+        await apiRequest<{ success: boolean; device: IDevice }>(
+          `/api/devices/${deviceToEdit._id}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+          },
+        );
         toast.success(
           `Device #${formatDisplaySL(deviceToEdit.sl)} updated successfully`,
         );
@@ -720,13 +762,26 @@ export function DeviceFormDialog({
           <SelectValue placeholder="Select Connected Server" />
         </SelectTrigger>
         <SelectContent className="dark:bg-slate-900 dark:border-slate-800 max-h-60">
-          {availableServers.map((srv) => (
+          {serverOptions.map((srv) => (
             <SelectItem key={srv._id} value={srv._id} className="py-2">
-              #{srv.sl} — {srv.deviceName}
+              {srv.sl ? `#${srv.sl} — ` : ""}
+              {srv.deviceName}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
+      {serversError && (
+        <div className="flex items-center justify-between gap-2 text-[11px] text-amber-600 dark:text-amber-400">
+          <span>Could not refresh full server list: {serversError}</span>
+          <button
+            type="button"
+            onClick={() => void loadAvailableServers()}
+            className="font-semibold underline hover:no-underline shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
     </div>
   );
 
