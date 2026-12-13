@@ -57,6 +57,7 @@ export function GlobalSearchModal({
   const [results, setResults] = useState<IDevice[]>([]);
   const [isPending, startTransition] = useTransition();
   const searchRequestId = useRef(0);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   // Reset when opened
   useEffect(() => {
@@ -95,36 +96,66 @@ export function GlobalSearchModal({
     router.push(`/devices/${device.deviceType}/${device._id}`);
   };
 
+  const handleClearQuery = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    setQuery("");
+    inputRef.current?.focus();
+  };
+
+  const handleCloseModal = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    onOpenChange(false);
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="p-0 w-[95vw] max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+      <DialogContent
+        hideCloseButton
+        className="p-0 gap-0 w-[95vw] max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl"
+      >
         <DialogTitle className="sr-only">Quick Device Search</DialogTitle>
-        {/* Search Input Bar */}
-        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
-          <Search className="w-5 h-5 text-slate-400 shrink-0" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by SL, Device Name, IP, MAC, Server..."
-            className="border-0 shadow-none focus-visible:ring-0 text-base bg-transparent p-0 placeholder:text-slate-400 dark:text-slate-100"
-            autoFocus
-          />
-          {isPending && (
-            <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0" />
-          )}
-          {query && (
+        {/* Search Input Bar with separate Clear (inside input) and Close (top-right corner) buttons */}
+        <div className="flex items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <div className="flex-1 min-w-0 flex items-center gap-2 h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 focus-within:bg-white dark:focus-within:bg-slate-950 focus-within:border-sky-500 focus-within:ring-2 focus-within:ring-sky-500/20 transition-all">
+            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+            <Input
+              ref={inputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by SL, Device Name, IP, MAC, Server..."
+              className="h-full border-0 shadow-none focus-visible:ring-0 text-sm sm:text-base bg-transparent p-0 placeholder:text-slate-400 dark:text-slate-100"
+              autoFocus
+            />
+            {isPending && (
+              <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0" />
+            )}
+            {query && (
+              <button
+                type="button"
+                onClick={handleClearQuery}
+                className="h-7 w-7 shrink-0 rounded-full flex items-center justify-center bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white active:scale-95 transition-all"
+                aria-label="Clear search query"
+                title="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <kbd className="hidden sm:inline-block text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700">
+              ESC
+            </kbd>
             <button
               type="button"
-              onClick={() => setQuery("")}
-              className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
-              aria-label="Clear search"
+              onClick={handleCloseModal}
+              className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white active:scale-95 flex items-center justify-center transition-all"
+              aria-label="Close search window"
+              title="Close search"
             >
               <X className="w-4 h-4" />
             </button>
-          )}
-          <kbd className="hidden sm:inline-block text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 shrink-0">
-            ESC
-          </kbd>
+          </div>
         </div>
 
         {/* Search Results */}
